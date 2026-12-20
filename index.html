@@ -30,64 +30,133 @@ body{padding:0;overflow:hidden}
  .setrow{margin-top:8px;padding-top:8px}
  .tip{margin-top:8px}
 }
-</style> </head> <body> <div class="app"> <div class="top"> <div class="colL"> <div class="head"><h1>我的练耳房</h1><button class="ghost fsBtn" id="fsBtn" type="button">⛶ 全屏</button></div> <div class="sub">听一听，点一点。耳朵先到，手才跟得上。</div> <div class="tabs" id="tabs"></div> <div class="stats" id="stats"></div> <div class="setrow" id="setrow"></div> <div class="tip">第一次要按一下「听一听」才会有声音（浏览器规定）。答错就重听两遍，实在听不出再点「看答案」。</div> </div> <div class="colR"> <div class="stage" id="stage"></div> </div> </div> <div class="pianoWrap"><div class="piano" id="piano"></div></div> </div> <div class="rotate" id="rotate"><div class="rotateBox"><div class="ico">📱</div><div>请把手机横过来使用</div><button class="ghost" id="rotateOk" type="button">仍然竖屏</button></div></div> <script> (function(){ 'use strict'; var NOTES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B']; var SOLF =['do','升do','re','升re','mi','fa','升fa','sol','升sol','la','升la','si']; var BLACK=[1,3,6,8,10]; var LOW=60, HIGH=84; var IV_NAMES={1:'小二度',2:'大二度',3:'小三度',4:'大三度',5:'纯四度',6:'三全音', 7:'纯五度',8:'小六度',9:'大六度',10:'小七度',11:'大七度',12:'纯八度'}; var IV_PRESETS={basic:[2,3,4,5,7], mid:[2,3,4,5,7,8,9,12], all:[1,2,3,4,5,6,7,8,9,10,11,12]}; var S={ mode:'note', solfege:false, q:null, answered:false, total:0, right:0, streak:0, best:0, notePool:'white', invPreset:'basic', invSet:[2,3,4,5,7], harmonic:false, chordExt:false, melodyLen:4, melodyInput:[] }; /* ---------- 声音 ---------- */ var ctx=null, armed=false; function getCtx(){ if(!ctx){ var AC=window.AudioContext||window.webkitAudioContext; ctx=new AC(); } if(ctx.state==='suspended'){ ctx.resume(); } return ctx; } function arm(){ if(armed) return; armed=true; getCtx(); } function freq(m){ return 440*Math.pow(2,(m-69)/12); } function playNote(midi, when, dur, vol){
-  when=when||0; dur=dur||1.0; vol=(vol===undefined)?0.22:vol;
+</style> </head> <body> <div class="app"> <div class="top"> <div class="colL"> <div class="head"><h1>我的练耳房</h1><button class="ghost fsBtn" id="fsBtn" type="button">⛶ 全屏</button></div> <div class="sub">听一听，点一点。耳朵先到，手才跟得上。</div> <div class="tabs" id="tabs"></div> <div class="stats" id="stats"></div> <div class="setrow" id="setrow"></div> <div class="tip">第一次要按一下「听一听」才会有声音（浏览器规定）。答错就重听两遍，实在听不出再点「看答案」。</div> </div> <div class="colR"> <div class="stage" id="stage"></div> </div> </div> <div class="pianoWrap"><div class="piano" id="piano"></div></div> </div> <div class="rotate" id="rotate"><div class="rotateBox"><div class="ico">📱</div><div>请把手机横过来使用</div><button class="ghost" id="rotateOk" type="button">仍然竖屏</button></div></div> <script> (function(){ 'use strict'; var NOTES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B']; var SOLF =['do','升do','re','升re','mi','fa','升fa','sol','升sol','la','升la','si']; var BLACK=[1,3,6,8,10]; var LOW=60, HIGH=84; var IV_NAMES={1:'小二度',2:'大二度',3:'小三度',4:'大三度',5:'纯四度',6:'三全音', 7:'纯五度',8:'小六度',9:'大六度',10:'小七度',11:'大七度',12:'纯八度'}; var IV_PRESETS={basic:[2,3,4,5,7], mid:[2,3,4,5,7,8,9,12], all:[1,2,3,4,5,6,7,8,9,10,11,12]}; var S={ mode:'note', solfege:false, q:null, answered:false, total:0, right:0, streak:0, best:0, notePool:'white', invPreset:'basic', invSet:[2,3,4,5,7], harmonic:false, chordExt:false, melodyLen:4, melodyInput:[] }; /* ---------- 声音 ---------- */ var ctx=null, armed=false; function getCtx(){ if(!ctx){ var AC=window.AudioContext||window.webkitAudioContext; ctx=new AC(); } if(ctx.state==='suspended'){ ctx.resume(); } return ctx; } function arm(){ if(armed) return; armed=true; getCtx(); } function freq(m){ return 440*Math.pow(2,(m-69)/12); } var pianoBus=null, noiseBUF=null;
+function makeIR(c,dur,decay){
+  // 生成一段很短的房间脉冲响应，给琴音一点空间感（不联网）
+  var sr=c.sampleRate, len=Math.max(1,Math.floor(sr*dur));
+  var buf=c.createBuffer(2,len,sr);
+  for(var ch=0;ch<2;ch++){
+    var d=buf.getChannelData(ch), last=0;
+    for(var i=0;i<len;i++){
+      var k=i/len;
+      var n=(Math.random()*2-1)*Math.pow(1-k,decay);
+      last=last*0.6+n*0.4;
+      d[i]=last*0.55;
+    }
+    var fade=Math.floor(sr*0.012);
+    for(var j=0;j<fade&&j<len;j++) d[j]*=j/fade;
+  }
+  return buf;
+}
+function getBus(){
   var c=getCtx();
+  if(pianoBus) return pianoBus;
+  // 音板/琴体：整体略去极高频，听起来更"木头"
+  var dry=c.createGain(); dry.gain.value=1;
+  var body=c.createBiquadFilter(); body.type='lowpass'; body.frequency.value=9000; body.Q.value=0.3;
+  var air=c.createBiquadFilter(); air.type='highshelf'; air.frequency.value=2400; air.gain.value=-2.5;
+  var out=c.createGain(); out.gain.value=0.9;
+  dry.connect(body); body.connect(air); air.connect(out); out.connect(c.destination);
+  // 极轻的房间混响，只做尾音润色
+  var send=c.createGain(); send.gain.value=0.12;
+  var rev=c.createConvolver(); rev.normalize=true; rev.buffer=makeIR(c,1.5,2.6);
+  var revDamp=c.createBiquadFilter(); revDamp.type='lowpass'; revDamp.frequency.value=4800;
+  var revOut=c.createGain(); revOut.gain.value=0.55;
+  send.connect(rev); rev.connect(revDamp); revDamp.connect(revOut); revOut.connect(out);
+  pianoBus={dry:dry,send:send,out:out};
+  return pianoBus;
+}
+function noiseBuf(c){
+  if(noiseBUF) return noiseBUF;
+  var len=Math.floor(c.sampleRate*0.2);
+  var buf=c.createBuffer(1,len,c.sampleRate);
+  var d=buf.getChannelData(0);
+  for(var i=0;i<len;i++) d[i]=Math.random()*2-1;
+  noiseBUF=buf;
+  return noiseBUF;
+}
+function playNote(midi, when, dur, vol){
+  when=when||0; dur=dur||1.0; vol=(vol===undefined)?0.22:vol;
+  var c=getCtx(), b=getBus();
   var t=c.currentTime+when+0.001;
   var f=freq(midi);
-  var out=c.createGain();
-  out.connect(c.destination);
-  // 琴槌击弦：起音极快，随后先快后慢地衰减
-  out.gain.setValueAtTime(0.0001,t);
-  out.gain.linearRampToValueAtTime(vol,t+0.004);
-  out.gain.exponentialRampToValueAtTime(vol*0.45,t+0.13);
-  out.gain.exponentialRampToValueAtTime(0.0001,t+dur);
-  // 低通随衰减下移，高次泛音先消失，声音越听越暖
+  var hiT=Math.max(0,Math.min(1,(midi-36)/60));      // 0 低音区 → 1 高音区
+  var bright=Math.max(0.25,Math.min(1,vol/0.24));    // 力度越大，泛音越亮
+  var length=Math.max(0.45,dur*(1.2-0.5*hiT));       // 高音的余音更短
+
+  var note=c.createGain();
+  note.gain.value=vol*1.25;
+  var send=c.createGain(); send.gain.value=0.8;
+  if(c.createStereoPanner){
+    // 低音在左、高音在右，接近坐在琴前的听感
+    var pan=c.createStereoPanner();
+    pan.pan.value=Math.max(-0.55,Math.min(0.55,(midi-66)/34));
+    note.connect(pan); pan.connect(b.dry); pan.connect(send);
+  } else {
+    note.connect(b.dry); note.connect(send);
+  }
+  send.connect(b.send);
+
+  // 音板低通：敲下去的瞬间明亮，随后很快收暗
   var lp=c.createBiquadFilter();
-  lp.type='lowpass';
-  lp.Q.value=0.4;
-  lp.frequency.setValueAtTime(Math.min(14000,f*10+2400),t);
-  lp.frequency.exponentialRampToValueAtTime(Math.max(520,f*2.8),t+Math.max(0.4,dur*0.72));
-  lp.connect(out);
-  // 不谐和度：真实钢琴的泛音比整数倍略高，低音区更明显
-  var B=0.00035+0.0005*Math.max(0,(72-midi)/24)+0.0002*Math.max(0,(midi-72)/24);
-  for(var n=1;n<=10;n++){
+  lp.type='lowpass'; lp.Q.value=0.25;
+  lp.frequency.setValueAtTime(Math.min(12000,f*(7+8*bright)),t);
+  lp.frequency.exponentialRampToValueAtTime(Math.max(480,f*(1.9+1.1*bright)),t+length*0.8);
+  lp.connect(note);
+
+  // 不谐和度：真实琴弦的泛音比整数倍略高，低音区更明显
+  var B=0.00016+0.00055*Math.pow(Math.max(0,(72-midi)/48),1.2);
+  var stringCount=midi<60?3:(midi<76?2:1);          // 低中音区是三根弦
+  var nMax=Math.min(18,Math.floor(9800/f));
+  for(var n=1;n<=nMax;n++){
     var hf=f*n*Math.sqrt(1+B*n*n);
-    if(hf>11000) break;
-    var amp=0.62/Math.pow(n,1.3);
-    if(n===2) amp*=1.18;
-    if(n===3) amp*=0.95;
-    // 高次泛音衰减更快
-    var pd=dur*(0.5+0.5/Math.pow(n,0.6));
-    var stop=t+Math.max(pd,dur)+0.1;
+    if(hf>9800) break;
+    var amp=0.48/Math.pow(n,1.05+0.5*(1-bright));
+    if(n===1) amp*=1.18;
+    if(n===2) amp*=1.08;
+    // 击弦点约在弦长 1/7.3 处，造成特有的梳状谐波凹陷
+    amp*=0.52+0.48*Math.abs(Math.sin(Math.PI*n/7.3));
+    if(amp<0.002) continue;
+    // 两段衰减：击槌瞬间掉得快，音板尾音拖得慢
+    var pd=Math.max(0.26,length*(0.36+0.64/Math.pow(n,0.55)));
+    if(n>=6) pd*=0.9;
     var pg=c.createGain();
     pg.connect(lp);
+    var peak=amp*0.9;
     pg.gain.setValueAtTime(0.0001,t);
-    pg.gain.linearRampToValueAtTime(amp,t+0.005);
-    pg.gain.exponentialRampToValueAtTime(amp*0.25,t+0.09);
+    pg.gain.linearRampToValueAtTime(peak,t+0.004+0.003*(1-bright));
+    pg.gain.exponentialRampToValueAtTime(peak*0.4,t+Math.max(0.07,pd*0.3));
     pg.gain.exponentialRampToValueAtTime(0.0001,t+pd);
-    var o=c.createOscillator();
-    o.type='sine';
-    o.frequency.value=hf;
-    o.connect(pg);
-    o.start(t);
-    o.stop(stop);
-    // 同音弦的微小失谐，带来自然的拍音和厚度
-    if(n<=3){
-      var o2=c.createOscillator();
-      o2.type='sine';
-      o2.frequency.value=hf*Math.pow(2,1.6/1200);
-      var pg2=c.createGain();
-      pg2.gain.setValueAtTime(0.0001,t);
-      pg2.gain.linearRampToValueAtTime(amp*0.4,t+0.005);
-      pg2.gain.exponentialRampToValueAtTime(amp*0.08,t+0.09);
-      pg2.gain.exponentialRampToValueAtTime(0.0001,t+pd);
-      o2.connect(pg2);
-      pg2.connect(lp);
-      o2.start(t);
-      o2.stop(stop);
+    var stop=t+pd+0.12;
+    // 同音多根弦的微小失谐 → 自然的拍音和厚度（高次泛音只留一根，省性能）
+    var ns=(n<=5)?stringCount:1;
+    for(var s=0;s<ns;s++){
+      var cents=(s-(ns-1)/2)*1.5*(0.75+0.5*hiT)+(Math.random()-0.5)*0.6;
+      var o=c.createOscillator();
+      o.type='sine';
+      o.frequency.value=hf*Math.pow(2,cents/1200);
+      var sg=c.createGain();
+      sg.gain.value=(s===0?0.66:0.27);
+      o.connect(sg); sg.connect(pg);
+      o.start(t+s*0.0007);
+      o.stop(stop);
     }
   }
+
+  // 击槌砸在弦上的那一下噪音，带来木质敲击感
+  var nz=c.createBufferSource();
+  nz.buffer=noiseBuf(c);
+  var bp=c.createBiquadFilter();
+  bp.type='bandpass';
+  bp.frequency.value=Math.max(1100,Math.min(5200,f*4));
+  bp.Q.value=0.8;
+  var ng=c.createGain();
+  var npeak=Math.max(0.0006,0.06*vol*(0.35+0.65*bright));
+  ng.gain.setValueAtTime(0.0001,t);
+  ng.gain.linearRampToValueAtTime(npeak,t+0.003);
+  ng.gain.exponentialRampToValueAtTime(0.0001,t+0.06);
+  nz.connect(bp); bp.connect(ng); ng.connect(note);
+  nz.start(t); nz.stop(t+0.1);
 } function playChord(ms,dur){ dur=dur||1.6; for(var i=0;i<ms.length;i++){ playNote(ms[i], i*0.02, dur, 0.15); } } function playSeq(seq,gap,dur){ for(var i=0;i<seq.length;i++){ playNote(seq[i], i*gap, dur, 0.2); } } /* ---------- 小工具 ---------- */ function randInt(a,b){ return a+Math.floor(Math.random()*(b-a+1)); } function nameWithOct(m){ return NOTES[m%12]+(Math.floor(m/12)-1)+'（'+SOLF[m%12]+'）'; } function $(id){ return document.getElementById(id); } /* ---------- 钢琴键盘 ---------- */ function buildPiano(){ var wrap=$('piano'); wrap.innerHTML=''; var whites=[],blacks=[]; for(var m=LOW;m<=HIGH;m++){ if(BLACK.indexOf(m%12)>=0) blacks.push(m); else whites.push(m); } var w=100/whites.length; whites.forEach(function(m,i){ var d=document.createElement('div'); d.className='key white'; d.dataset.midi=m; d.style.left=(i*w)+'%'; d.style.width=w+'%'; var sp=document.createElement('span'); sp.className='lab'; var pc=m%12; sp.textContent=(S.solfege?SOLF[pc]:NOTES[pc])+(pc===0?(''+(Math.floor(m/12)-1)):''); d.appendChild(sp); bindKey(d,m); wrap.appendChild(d); }); blacks.forEach(function(m){ var before=whites.filter(function(x){return x<m;}).length; var d=document.createElement('div'); d.className='key black'; d.dataset.midi=m; d.style.left=(before*w-w*0.31)+'%'; d.style.width=(w*0.62)+'%'; bindKey(d,m); wrap.appendChild(d); }); } function bindKey(el,midi){ el.addEventListener('pointerdown',function(e){ e.preventDefault(); flash(el); arm(); pressKey(midi); }); } function flash(el){ el.classList.add('down'); setTimeout(function(){ el.classList.remove('down'); },140); } var KEYMAP={'z':60,'s':61,'x':62,'d':63,'c':64,'v':65,'g':66,'b':67,'h':68,'n':69,'j':70,'m':71, 'q':72,'2':73,'w':74,'3':75,'e':76,'r':77,'5':78,'t':79,'6':80,'y':81,'7':82,'u':83,'i':84}; document.addEventListener('keydown',function(e){ if(e.repeat) return; var k=(e.key||'').toLowerCase(); if(KEYMAP[k]!==undefined){ var midi=KEYMAP[k]; var el=document.querySelector('.key[data-midi="'+midi+'"]'); if(el) flash(el); arm(); pressKey(midi); e.preventDefault(); } }); /* ---------- 出题 ---------- */ function newQuestion(){ S.answered=false; S.melodyInput=[]; showKeys([]); var m=S.mode; if(m==='note'){ var pool=[]; for(var x=LOW;x<=HIGH;x++){ var pc=x%12; if(S.notePool==='white' && BLACK.indexOf(pc)>=0) continue; pool.push(x); } S.q={type:'note', midi:pool[randInt(0,pool.length-1)]}; } else if(m==='interval'){ var iv=S.invSet[randInt(0,S.invSet.length-1)]; S.q={type:'interval', root:randInt(60,72), iv:iv}; } else if(m==='chord'){ var types=[{id:'major',name:'大三和弦',ints:[0,4,7]}, {id:'minor',name:'小三和弦',ints:[0,3,7]}]; if(S.chordExt){ types.push({id:'aug',name:'增三和弦',ints:[0,4,8]}); types.push({id:'dim',name:'减三和弦',ints:[0,3,6]}); } var t=types[randInt(0,types.length-1)]; S.q={type:'chord', root:randInt(60,72), t:t}; } else if(m==='melody'){ var scale=[0,2,4,5,7,9,11]; var seq=[], idx=randInt(2,4); seq.push(60+scale[idx]); for(var i=1;i<S.melodyLen;i++){ var step=[-2,-1,1,2][randInt(0,3)]; idx=Math.max(0,Math.min(6,idx+step)); seq.push(60+scale[idx]); } S.q={type:'melody', seq:seq}; } renderStage(); replay(); updateStats(); } function replay(){ if(!armed) return; var q=S.q; if(!q) return; if(q.type==='note'){ playNote(q.midi,0,1.1,0.22); } else if(q.type==='interval'){ if(S.harmonic){ playChord([q.root,q.root+q.iv],1.6); } else { playNote(q.root,0,0.9,0.22); playNote(q.root+q.iv,0.55,1.0,0.22); } } else if(q.type==='chord'){ playChord(q.t.ints.map(function(i){ return q.root+i; })); } else if(q.type==='melody'){ playSeq(q.seq,0.5,0.42); } } /* ---------- 界面 ---------- */ var MODES=[['note','单音'],['interval','音程'],['chord','和弦'],['melody','旋律跟弹'],['free','自由弹']]; function renderTabs(){ var t=$('tabs'); t.innerHTML=''; MODES.forEach(function(m){ var b=document.createElement('button'); b.type='button'; b.className='tab'+(S.mode===m[0]?' on':''); b.textContent=m[1]; b.onclick=function(){ setMode(m[0]); }; t.appendChild(b); }); } function setMode(m){ S.mode=m; S.q=null; S.answered=false; S.melodyInput=[]; renderTabs(); renderSettings(); if(m==='free'){ renderStage(); updateStats(); } else { newQuestion(); } } function mkOpt(key,text,value){ var b=document.createElement('button'); b.type='button'; b.className='opt'; b.dataset.key=String(key); b.textContent=text; b.onclick=function(){ if(S.answered) return; submit(value); }; return b; } function renderStage(){ var st=$('stage'); st.innerHTML=''; var m=S.mode; var p=document.createElement('div'); p.className='prompt'; st.appendChild(p); if(m==='free'){ p.innerHTML='自由弹奏，认键用。点琴键就能出声。'; return; } p.innerHTML={ note:'听一个音，在琴键上找到它，或者直接点下面的音名。', interval:'听两个音，它们相隔几度？', chord:'听这个和弦，它是哪一种？', melody:'听一小段旋律，然后用琴键按顺序弹出来。' }[m]; var row=document.createElement('div'); row.className='row'; var play=document.createElement('button'); play.type='button'; play.className='playbtn'; play.textContent='▶ 听一听'; play.onclick=function(){ arm(); replay(); }; row.appendChild(play); var next=document.createElement('button'); next.type='button'; next.className='ghost'; next.textContent='下一题'; next.onclick=function(){ if(S.mode==='free') return; newQuestion(); }; row.appendChild(next); var ans=document.createElement('button'); ans.type='button'; ans.className='ghost'; ans.textContent='看答案'; ans.onclick=function(){ arm(); reveal(); }; row.appendChild(ans); if(m==='melody'){ var clr=document.createElement('button'); clr.type='button'; clr.className='ghost'; clr.textContent='清空'; clr.onclick=function(){ if(S.answered){ newQuestion(); return; } S.melodyInput=[]; renderMelodyInput(); }; row.appendChild(clr); } st.appendChild(row); if(m==='note'||m==='interval'||m==='chord'){ var opts=document.createElement('div'); opts.className='opts'; if(m==='note'){ for(var i=0;i<12;i++){ opts.appendChild(mkOpt(String(i), S.solfege?SOLF[i]:NOTES[i], i)); } } else if(m==='interval'){ for(var iv=1;iv<=12;iv++){ opts.appendChild(mkOpt(String(iv), IV_NAMES[iv], iv)); } } else { var types=[{id:'major',name:'大三和弦'},{id:'minor',name:'小三和弦'}]; if(S.chordExt){ types.push({id:'aug',name:'增三和弦'}); types.push({id:'dim',name:'减三和弦'}); } types.forEach(function(t){ opts.appendChild(mkOpt(t.id,t.name,t.id)); }); } st.appendChild(opts); } if(m==='melody'){ var box=document.createElement('div'); box.className='opts'; box.id='melodyBox'; st.appendChild(box); renderMelodyInput(); } var fb=document.createElement('div'); fb.className='feedback'; fb.id='fb'; st.appendChild(fb); } function renderMelodyInput(){ var box=$('melodyBox'); if(!box||!S.q||S.q.type!=='melody') return; box.innerHTML=''; var seq=S.q.seq; for(var i=0;i<seq.length;i++){ var d=document.createElement('div'); d.className='opt'; if(i<S.melodyInput.length){ d.textContent=(S.solfege?SOLF[S.melodyInput[i]%12]:NOTES[S.melodyInput[i]%12]); d.classList.add('right'); } else { d.textContent='—'; d.style.opacity='0.35'; d.style.cursor='default'; } box.appendChild(d); } } /* ---------- 答题 ---------- */ function pressKey(midi){ playNote(midi,0,0.9,0.2); if(!S.q) return; if(S.mode==='note' && !S.answered){ submit(midi%12); return; } if(S.mode==='melody' && !S.answered){ melodyPress(midi); return; } } function submit(value){ if(S.answered||!S.q) return; var q=S.q, ok=false, ck='', msg=''; if(q.type==='note'){ ok=(value===q.midi%12); ck=String(q.midi%12); msg=nameWithOct(q.midi); } else if(q.type==='interval'){ ok=(value===q.iv); ck=String(q.iv); msg=IV_NAMES[q.iv]+'，'+nameWithOct(q.root)+' → '+nameWithOct(q.root+q.iv); } else if(q.type==='chord'){ ok=(value===q.t.id); ck=q.t.id; msg=q.t.name+'，根音 '+nameWithOct(q.root); } S.answered=true; record(ok); markOptions(ck, String(value)); showFb(ok,msg); if(!ok) showKeys(answerMidis(q)); updateStats(); } function melodyPress(midi){ var q=S.q; if(!q||q.type!=='melody') return; var i=S.melodyInput.length; if(i>=q.seq.length) return; var expect=q.seq[i]; if(midi%12===expect%12){ S.melodyInput.push(midi); renderMelodyInput(); if(S.melodyInput.length===q.seq.length){ S.answered=true; record(true); showFb(true,'整段都对！'); updateStats(); } } else { S.answered=true; record(false); showFb(false,'这个位置应该是 '+nameWithOct(expect)); showKeys([expect]); updateStats(); } } function answerMidis(q){ if(q.type==='note') return [q.midi]; if(q.type==='interval') return [q.root,q.root+q.iv]; if(q.type==='chord') return q.t.ints.map(function(i){ return q.root+i; }); if(q.type==='melody') return q.seq; return []; } function showKeys(ms){ var ks=document.querySelectorAll('.key.ans'); for(var i=0;i<ks.length;i++) ks[i].classList.remove('ans'); ms.forEach(function(m){ var el=document.querySelector('.key[data-midi="'+m+'"]'); if(el) el.classList.add('ans'); }); } function reveal(){ if(S.answered||!S.q) return; var q=S.q, ck='', msg=''; if(q.type==='note'){ ck=String(q.midi%12); msg=nameWithOct(q.midi); } else if(q.type==='interval'){ ck=String(q.iv); msg=IV_NAMES[q.iv]+'，'+nameWithOct(q.root)+' → '+nameWithOct(q.root+q.iv); } else if(q.type==='chord'){ ck=q.t.id; msg=q.t.name+'，根音 '+nameWithOct(q.root); } else if(q.type==='melody'){ msg=q.seq.map(function(x){ return S.solfege?SOLF[x%12]:NOTES[x%12]; }).join(' '); } S.answered=true; record(false); markOptions(ck,''); showFb(false,msg); showKeys(answerMidis(q)); updateStats(); replay(); } function markOptions(correctKey,chosenKey){ var bs=document.querySelectorAll('.opt'); for(var i=0;i<bs.length;i++){ var k=bs[i].dataset.key; if(k===correctKey) bs[i].classList.add('right'); else if(k===chosenKey) bs[i].classList.add('wrong'); } } function showFb(ok,msg){ var fb=$('fb'); if(!fb) return; fb.className='feedback '+(ok?'good':'bad'); fb.textContent=(ok?'✔ 对了！':'✘ 正确答案：')+msg; } /* ---------- 统计 ---------- */ function record(ok){ S.total++; if(ok){ S.right++; S.streak++; if(S.streak>S.best) S.best=S.streak; } else { S.streak=0; } try{ localStorage.setItem('earTrainV1',JSON.stringify({total:S.total,right:S.right,best:S.best})); }catch(e){} } function updateStats(){ var el=$('stats'); var acc=S.total?Math.round(S.right/S.total*100):0; el.innerHTML='<span>正确率 '+acc+'%</span>'+ '<span>连对 '+S.streak+'</span>'+ '<span>最高连对 '+S.best+'</span>'+ '<span>已练 '+S.total+' 题</span>'; } /* ---------- 设置 ---------- */ function mkCheck(text,val,onChange){ var lab=document.createElement('label'); var inp=document.createElement('input'); inp.type='checkbox'; inp.checked=!!val; inp.onchange=function(){ onChange(inp.checked); }; lab.appendChild(inp); var sp=document.createElement('span'); sp.textContent=text; lab.appendChild(sp); return lab; } function mkSelect(text,opts,val,onChange){ var lab=document.createElement('label'); var sp=document.createElement('span'); sp.textContent=text; lab.appendChild(sp); var s=document.createElement('select'); opts.forEach(function(o){ var op=document.createElement('option'); op.value=o[0]; op.textContent=o[1]; if(o[0]===val) op.selected=true; s.appendChild(op); }); s.onchange=function(){ onChange(s.value); }; lab.appendChild(s); return lab; } function renderSettings(){ var r=$('setrow'); r.innerHTML=''; r.appendChild(mkCheck('唱名 do re mi',S.solfege,function(v){ S.solfege=v; buildPiano(); renderStage(); renderSettings(); })); if(S.mode==='note'){ r.appendChild(mkSelect('范围',[['white','只考白键'],['all','带黑键']],S.notePool,function(v){ S.notePool=v; newQuestion(); renderSettings(); })); } if(S.mode==='interval'){ r.appendChild(mkSelect('难度',[['basic','基础'],['mid','中等'],['all','全部']],S.invPreset,function(v){ S.invPreset=v; S.invSet=IV_PRESETS[v]; newQuestion(); renderSettings(); })); r.appendChild(mkCheck('两音同时弹',S.harmonic,function(v){ S.harmonic=v; renderSettings(); })); } if(S.mode==='chord'){ r.appendChild(mkCheck('含增三、减三',S.chordExt,function(v){ S.chordExt=v; newQuestion(); renderSettings(); })); } if(S.mode==='melody'){ r.appendChild(mkSelect('长度',[['3','3 个音'],['4','4 个音'],['5','5 个音'],['6','6 个音']], String(S.melodyLen),function(v){ S.melodyLen=parseInt(v,10); newQuestion(); renderSettings(); })); } } /* ---------- 启动 ---------- */ try{ var saved=JSON.parse(localStorage.getItem('earTrainV1')||'null'); if(saved){ S.total=saved.total||0; S.right=saved.right||0; S.best=saved.best||0; } }catch(e){} buildPiano(); renderTabs(); renderSettings(); updateStats(); setMode('note');
  var fsb=$('fsBtn'), de=document.documentElement; var reqFs=de.requestFullscreen||de.webkitRequestFullscreen; function isFs(){ return !!(document.fullscreenElement||document.webkitFullscreenElement); } if(!reqFs){ fsb.style.display='none'; } else { fsb.onclick=function(){ if(isFs()){ (document.exitFullscreen||document.webkitExitFullscreen).call(document); return; } var pr=reqFs.call(de); if(pr&&pr.then){ pr.then(function(){ if(screen.orientation&&screen.orientation.lock){ screen.orientation.lock('landscape').catch(function(){}); } }).catch(function(){}); } }; var fsLabel=function(){ fsb.textContent=isFs()?'退出全屏':'⛶ 全屏'; }; document.addEventListener('fullscreenchange',fsLabel); document.addEventListener('webkitfullscreenchange',fsLabel); }
  var rot=$('rotate'), rotDismissed=false;
